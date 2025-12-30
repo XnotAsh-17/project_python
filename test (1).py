@@ -11,14 +11,21 @@ fps = 60
 WIDTH = 900
 HEIGHT = 800
 screen = pygame.display.set_mode([WIDTH, HEIGHT])
-pygame.display.set_caption("Duck Hunt - Final Polish")
+pygame.display.set_caption("Duck Hunt - Vietnamese Fixed")
 timer = pygame.time.Clock()
 
+# --- SỬA LỖI FONT: Load trực tiếp file font vừa copy ---
 try:
-    font = pygame.font.Font('assets/font/myFont.ttf', 32)
-    big_font = pygame.font.Font('assets/font/myFont.ttf', 60)
+    # Ưu tiên load file font tiếng Việt bạn vừa copy vào
+    font_path = 'assets/font/vn_font.ttf' 
+    font = pygame.font.Font(font_path, 32)
+    small_font = pygame.font.Font(font_path, 24)
+    big_font = pygame.font.Font(font_path, 60)
 except:
+    # Nếu quên copy file, thử load font hệ thống (có thể lỗi ô vuông)
+    print("Cảnh báo: Không tìm thấy assets/font/vn_font.ttf")
     font = pygame.font.SysFont('Arial', 32)
+    small_font = pygame.font.SysFont('Arial', 24)
     big_font = pygame.font.SysFont('Arial', 60)
 
 
@@ -26,8 +33,9 @@ except:
 # PHẦN 2: CLASS TARGET (MỤC TIÊU)
 # ======================================================
 class Target(pygame.sprite.Sprite):
-    def __init__(self, images, x, y, speed_row):
+    def __init__(self, images, x, y, speed_row, is_special=False):
         super().__init__()
+        self.is_special = is_special
         if isinstance(images, list):
             self.frames = images
             self.image = self.frames[0]
@@ -85,9 +93,6 @@ class Bullet(pygame.sprite.Sprite):
     def update(self):
         self.rect.x += self.dx
         self.rect.y += self.dy
-        if not screen.get_rect().colliderect(self.rect):
-            self.kill()
-
 
 # ======================================================
 # PHẦN 3: CLASS GAME
@@ -99,7 +104,8 @@ class Game:
         self.menu = True
         self.pause = False
         self.win = False 
-        self.show_high_scores = False # Biến kiểm soát hiển thị bảng xếp hạng
+        self.show_high_scores = False
+        self.show_rules = False 
         
         pygame.mouse.set_visible(False)
 
@@ -111,6 +117,10 @@ class Game:
         self.time_passed = 0
         self.time_remaining = 0
         self.counter = 0
+        
+        self.best_freeplay = 0
+        self.best_ammo = 0
+        self.best_timed = 0
         
         self.load_high_scores()
         
@@ -202,6 +212,24 @@ class Game:
         except Exception as e:
             print(f"Lỗi load ảnh assets: {e}")
 
+        # ===== LOAD SPECIAL TARGET ANIMATION =====
+        self.special_frames = []
+        for i in range(1, 7):  # 1.png → 9.png
+            try:
+                img = pygame.image.load(
+                    f'assets/birds/special_target/coin/coin{i}.png'
+                ).convert_alpha()
+                img = pygame.transform.scale(img, (100, 70))
+                img = pygame.transform.flip(img, True, False)
+                self.special_frames.append(img)
+            except Exception as e:
+                print("LỖI LOAD SPECIAL TARGET:", e)
+
+        if not self.special_frames:
+            surf = pygame.Surface((120, 80))
+            surf.fill((255, 215, 0))
+            self.special_frames = [surf]
+
     def load_high_scores(self):
         try:
             with open('high_scores.txt', 'r') as file:
@@ -209,7 +237,11 @@ class Game:
                 self.best_freeplay = int(read_file[0])
                 self.best_ammo = int(read_file[1])
                 self.best_timed = int(read_file[2])
-        except: self.save_high_scores()
+        except:
+            self.best_freeplay = 0
+            self.best_ammo = 0
+            self.best_timed = 0
+            self.save_high_scores()
 
     def save_high_scores(self):
         with open('high_scores.txt', 'w') as file:
@@ -226,6 +258,7 @@ class Game:
         self.win = False
         self.pause = False
         self.show_high_scores = False
+        self.show_rules = False
         
         self.ammo = 50  
         self.spawn_level_targets()
@@ -252,6 +285,25 @@ class Game:
                 target = Target(img_data, pos_x, pos_y, i) 
                 self.targets_group.add(target)
 
+     # ===== SPAWN 1 SPECIAL TARGET MỖI LEVEL =====
+        self.spawn_special_target()
+
+        #===== thêm target đặc biệt =====
+    def spawn_special_target(self):
+        y = random.randint(120, HEIGHT - 300)
+        x = WIDTH + random.randint(50, 150)
+        speed_row = random.randint(1, 2)
+
+        special = Target(
+            self.special_frames,   # LIST FRAME → CÓ ANIMATION
+            x,
+            y,
+            speed_row,
+            is_special=True
+        )
+        self.targets_group.add(special)
+
+
     def draw_score(self):
         points_text = font.render(f'Points: {self.points}', True, 'black')
         screen.blit(points_text, (320, 660))
@@ -262,11 +314,37 @@ class Game:
         time_text = font.render(f'Time Passed: {self.time_passed}', True, 'black')
         screen.blit(time_text, (320, 714))
         
-        time_rem_text = font.render(f'TIME: {self.time_remaining}', True, (0, 0, 0))
+        # HIỂN THỊ TÊN CHẾ ĐỘ
+        mode_name = ""
+        if self.mode == 0:
+            mode_name = "FREEPLAY"
+        elif self.mode == 1:
+            mode_name = "ACCURACY"
+        elif self.mode == 2:
+            mode_name = "SUDDEN DEATH"
+            
+        if mode_name != "":
+            mode_text = font.render(mode_name, True, (0, 0, 0))
+            mode_rect = mode_text.get_rect(center=(WIDTH // 2, 30))
+            screen.blit(mode_text, mode_rect)
+
+        # TIME
+        if self.mode == 0:
+            time_str = "TIME: INF"
+        else:
+            time_str = f'TIME: {self.time_remaining}'
+            
+        time_rem_text = font.render(time_str, True, (0, 0, 0))
         time_rem_rect = time_rem_text.get_rect(topright=(WIDTH - 20, 20))
         screen.blit(time_rem_text, time_rem_rect)
 
-        ammo_text = font.render(f'AMMO: {self.ammo}', True, (0, 0, 0))
+        # AMMO
+        if self.mode == 0: 
+            ammo_str = "AMMO: INF"
+        else:
+            ammo_str = f'AMMO: {self.ammo}'
+            
+        ammo_text = font.render(ammo_str, True, (0, 0, 0))
         ammo_rect = ammo_text.get_rect(topright=(WIDTH - 20, 60))
         screen.blit(ammo_text, ammo_rect)
 
@@ -293,12 +371,19 @@ class Game:
         if self.counter >= 60:
             self.counter = 0
             self.time_passed += 1
-            if self.time_remaining > 0:
+            if self.mode != 0 and self.time_remaining > 0:
                 self.time_remaining -= 1
 
         self.targets_group.update()
         self.bullets_group.update() 
         
+        # LOGIC SUDDEN DEATH
+        for bullet in self.bullets_group:
+            if not screen.get_rect().colliderect(bullet.rect):
+                bullet.kill() 
+                if self.mode == 2: # Sudden Death
+                    self.end_game()
+
         hits = pygame.sprite.groupcollide(self.bullets_group, self.targets_group, True, False)
         
         for bullet, hit_targets in hits.items():
@@ -306,17 +391,31 @@ class Game:
                 if not target.is_hit:
                     target.is_hit = True
                     target.speed_y = -2 
-                    self.points += 10 + 10 * (target.row ** 2)
+                    
+                    if target.is_special:
+                        self.points += 100      # ⭐ ĐIỂM SPECIAL
+                        target.kill()           # (tuỳ chọn) biến mất ngay
+
+                    else:
+                        self.points += 10 + 10 * (target.row ** 2)
                     try:
                         if self.level == 1: self.bird_sound.play()
                         elif self.level == 2: self.plate_sound.play()
                         elif self.level == 3: self.laser_sound.play()
                     except: pass
         
-        if self.ammo <= 0 and len(self.bullets_group) == 0:
-            self.game_over = True
+        # LOGIC HẾT ĐẠN -> THUA
+        if self.mode != 0 and self.ammo <= 0 and len(self.bullets_group) == 0:
+            self.end_game()
 
-        if self.time_remaining <= 0:
+        # LOGIC QUA MÀN
+        next_level = False
+        if self.mode == 0: 
+            if len(self.targets_group) == 0: next_level = True
+        else:
+            if self.time_remaining <= 0 or len(self.targets_group) == 0: next_level = True
+                
+        if next_level:
             if self.level < 3:
                 self.level += 1
                 self.spawn_level_targets() 
@@ -330,55 +429,88 @@ class Game:
         except: pass
         
         updated = False
-        if self.mode == 0 and (self.time_passed < self.best_freeplay or self.best_freeplay == 0):
+        if self.mode == 0 and (self.time_passed > self.best_freeplay):
             self.best_freeplay = self.time_passed; updated = True
         elif self.mode == 1 and self.points > self.best_ammo:
             self.best_ammo = self.points; updated = True
         elif self.mode == 2 and self.points > self.best_timed:
             self.best_timed = self.points; updated = True
+            
         if updated: self.save_high_scores()
 
-    # --- HÀM VẼ BẢNG XẾP HẠNG (MỚI) ---
-    def draw_high_score_board(self):
-        # Vẽ một lớp mờ phủ lên màn hình
+    def draw_rules_screen(self):
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 180)) # Màu đen trong suốt
+        overlay.fill((0, 0, 0, 200)) 
         screen.blit(overlay, (0, 0))
         
-        # Vẽ khung bảng
+        board_rect = pygame.Rect(100, 100, 700, 600)
+        pygame.draw.rect(screen, (240, 240, 220), board_rect) 
+        pygame.draw.rect(screen, 'black', board_rect, 5)
+        
+        title = big_font.render('HƯỚNG DẪN', True, 'black')
+        screen.blit(title, (WIDTH//2 - title.get_width()//2, 120))
+        
+        lbl_control = font.render('ĐIỀU KHIỂN:', True, (200, 0, 0))
+        screen.blit(lbl_control, (150, 200))
+        txt_control = small_font.render('Mũi tên Trái/Phải: Ngắm. Space/Enter: Bắn.', True, 'black')
+        screen.blit(txt_control, (150, 240))
+        
+        lbl_score = font.render('TÍNH ĐIỂM:', True, (200, 0, 0))
+        screen.blit(lbl_score, (150, 280))
+        txt_score = small_font.render('Mục tiêu bay càng nhanh = Càng nhiều điểm!', True, 'black')
+        screen.blit(txt_score, (150, 320))
+        
+        lbl_modes = font.render('CHẾ ĐỘ CHƠI:', True, (200, 0, 0))
+        screen.blit(lbl_modes, (150, 370))
+        
+        txt_m1 = small_font.render('1. FREEPLAY: Đạn vô hạn. Bắn hết mục tiêu để qua màn.', True, 'black')
+        screen.blit(txt_m1, (150, 410))
+        
+        txt_m2 = small_font.render('2. ACCURACY: 50 viên đạn. Hết đạn = THUA.', True, 'black')
+        screen.blit(txt_m2, (150, 450))
+        
+        txt_m3 = small_font.render('3. SUDDEN DEATH: Bắn trượt ra ngoài = THUA NGAY!', True, 'black')
+        screen.blit(txt_m3, (150, 490))
+        
+        close_text = font.render('Bấm chuột bất kỳ đâu để Đóng', True, (100, 100, 100))
+        screen.blit(close_text, (WIDTH//2 - close_text.get_width()//2, 630))
+        
+        if pygame.mouse.get_pressed()[0]:
+            self.show_rules = False
+            pygame.time.delay(200)
+
+    def draw_high_score_board(self):
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 180)) 
+        screen.blit(overlay, (0, 0))
+        
         board_rect = pygame.Rect(150, 100, 600, 500)
         pygame.draw.rect(screen, (250, 240, 200), board_rect)
         pygame.draw.rect(screen, 'black', board_rect, 5)
         
-        # Tiêu đề
         title = big_font.render('HIGH SCORES', True, 'black')
         screen.blit(title, (WIDTH//2 - title.get_width()//2, 130))
         
-        # Các dòng điểm
-        # 1. Freeplay
-        line1 = font.render(f'Freeplay - Best Time: {self.best_freeplay}s', True, 'black')
+        line1 = font.render(f'Freeplay - Longest Run: {self.best_freeplay}s', True, 'black')
         screen.blit(line1, (200, 250))
         
-        # 2. Accuracy
         line2 = font.render(f'Accuracy - Best Score: {self.best_ammo}', True, 'black')
         screen.blit(line2, (200, 320))
         
-        # 3. Countdown
-        line3 = font.render(f'Countdown - Best Score: {self.best_timed}', True, 'black')
+        line3 = font.render(f'Sudden Death - Best Score: {self.best_timed}', True, 'black')
         screen.blit(line3, (200, 390))
         
-        # Nút đóng
         close_text = font.render('Click anywhere to close', True, (100, 100, 100))
         screen.blit(close_text, (WIDTH//2 - close_text.get_width()//2, 530))
         
-        # Xử lý click để đóng
         if pygame.mouse.get_pressed()[0]:
             self.show_high_scores = False
-            pygame.time.delay(200) # Delay nhẹ để không click nhầm nút dưới
+            pygame.time.delay(200) 
 
-    # --- ĐÃ SỬA VỊ TRÍ SỐ 0 VÀ NÚT HIGH SCORE ---
     def draw_menu_screen(self):
-        # Nếu đang bật bảng xếp hạng thì vẽ nó, không vẽ menu
+        if self.show_rules:
+            self.draw_rules_screen()
+            return
         if self.show_high_scores:
             self.draw_high_score_board()
             return
@@ -386,13 +518,18 @@ class Game:
         pygame.mouse.set_visible(True)
         screen.blit(self.menu_img, (0, 0))
         
-        # Các số điểm ở màn hình chính
         screen.blit(font.render(f'{self.best_freeplay}', True, 'black'), (340, 580))
-        
-        # SỬA LỖI: Dời tọa độ X từ 650 -> 675 để không đè chữ
         screen.blit(font.render(f'{self.best_ammo}', True, 'black'), (675, 580)) 
-        
         screen.blit(font.render(f'{self.best_timed}', True, 'black'), (350, 710))
+        
+        # --- NÚT LUẬT CHƠI (Đã chỉnh tọa độ & kích thước) ---
+        rules_btn_rect = pygame.Rect(WIDTH//2 - 130, 150, 260, 60)
+        
+        pygame.draw.rect(screen, (255, 255, 255), rules_btn_rect, border_radius=20) 
+        pygame.draw.rect(screen, 'black', rules_btn_rect, 3, border_radius=20)      
+        
+        rules_text = font.render("HOW TO PLAY", True, 'black')
+        screen.blit(rules_text, (rules_btn_rect.centerx - rules_text.get_width()//2, rules_btn_rect.centery - rules_text.get_height()//2))
         
         mouse_pos = pygame.mouse.get_pos()
         if pygame.mouse.get_pressed()[0]:
@@ -400,8 +537,10 @@ class Game:
             elif pygame.rect.Rect((475, 524), (260, 100)).collidepoint(mouse_pos): self.start_new_game(1)
             elif pygame.rect.Rect((170, 661), (260, 100)).collidepoint(mouse_pos): self.start_new_game(2)
             elif pygame.rect.Rect((475, 661), (260, 100)).collidepoint(mouse_pos):
-                # SỬA LOGIC: Bấm vào đây sẽ hiện bảng xếp hạng thay vì reset
                 self.show_high_scores = True
+                pygame.time.delay(200)
+            elif rules_btn_rect.collidepoint(mouse_pos):
+                self.show_rules = True
                 pygame.time.delay(200)
 
     def draw_game_over_screen(self):
@@ -433,7 +572,7 @@ class Game:
             
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_SPACE or event.key == pygame.K_RETURN: 
-                    if not self.menu and not self.game_over and not self.pause and self.ammo > 0:
+                    if not self.menu and not self.game_over and not self.pause and (self.ammo > 0 or self.mode == 0):
                         
                         spawn_x = WIDTH / 2 + 20 * math.cos(math.radians(self.gun_angle))
                         spawn_y = (HEIGHT - 180) - 20 * math.sin(math.radians(self.gun_angle))
@@ -442,7 +581,9 @@ class Game:
                         self.bullets_group.add(bullet)
                         
                         self.total_shots += 1
-                        self.ammo -= 1
+                        
+                        if self.mode != 0:
+                            self.ammo -= 1
                         
                         try: self.laser_sound.play() 
                         except: pass
